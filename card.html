@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multi-Window Pointer Sync</title>
+    
+    <style>
+        :root {
+            color-scheme: dark;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            overflow: hidden;
+            font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background:
+                radial-gradient(circle at top, rgba(59, 130, 246, 0.16), transparent 32%),
+                linear-gradient(135deg, #0f172a 0%, #111827 45%, #020617 100%);
+            color: #e5e7eb;
+        }
+
+        .scene {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .hint {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 1;
+            max-width: 280px;
+            padding: 12px 14px;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            border-radius: 14px;
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(12px);
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        .card {
+            position: fixed;
+            left: 50vw;
+            top: 50vh;
+            width: 320px;
+            padding: 22px;
+            border-radius: 20px;
+            background: linear-gradient(160deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.92));
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            box-shadow: 0 24px 80px rgba(15, 23, 42, 0.45);
+            transform: translate3d(-50%, -50%, 0);
+            will-change: left, top, transform;
+            pointer-events: none;
+            user-select: none;
+        }
+
+        .card h2 {
+            margin: 0 0 8px;
+            font-size: 24px;
+        }
+
+        .card p {
+            margin: 0;
+            color: #cbd5e1;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+
+        .card__badge {
+            display: inline-flex;
+            margin-bottom: 14px;
+            padding: 6px 10px;
+            border-radius: 999px;
+            background: rgba(96, 165, 250, 0.16);
+            color: #93c5fd;
+            font-size: 12px;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+    </style>
+    <script>
+        function getWindowScreenOffset() {
+            const screenX = window.screenX ?? window.screenLeft ?? 0;
+            const screenY = window.screenY ?? window.screenTop ?? 0;
+            return [screenX, screenY];
+        }
+
+        function clientToScreen(cX, cY) {
+            const [offsetX, offsetY] = getWindowScreenOffset();
+            return [cX + offsetX, cY + offsetY];
+        }
+
+        function screenToClient(sX, sY) {
+            const [offsetX, offsetY] = getWindowScreenOffset();
+            return [sX - offsetX, sY - offsetY];
+        }
+
+        const channel = new BroadcastChannel('id-card-pointer-sync');
+        const windowId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const pointerState = {
+            screenX: window.screen.width / 2,
+            screenY: window.screen.height / 2,
+        };
+
+        let card;
+
+        function renderCardFromScreen(screenX, screenY) {
+            if (!card) return;
+
+            pointerState.screenX = screenX;
+            pointerState.screenY = screenY;
+
+            const [clientX, clientY] = screenToClient(screenX, screenY);
+
+            // Calculate rotation based on pointer position relative to the center of the viewport (you can adjust the multiplier for more/less rotation)
+            const rotateY = ((clientX / Math.max(window.innerWidth, 1)) - 0.5) * 18;
+            const rotateX = (0.5 - (clientY / Math.max(window.innerHeight, 1))) * 18;
+
+            card.style.left = `${clientX}px`;
+            card.style.top = `${clientY}px`;
+            card.style.transform = `translate3d(-50%, -50%, 0) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg)`;
+        }
+
+        function broadcastPointer(clientX, clientY) {
+            const [screenX, screenY] = clientToScreen(clientX, clientY);
+            renderCardFromScreen(screenX, screenY);
+            channel.postMessage({
+                type: 'pointer-move',
+                screenX,
+                screenY,
+                source: windowId,
+                timestamp: Date.now(),
+            });
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            card = document.getElementById('card');
+            renderCardFromScreen(pointerState.screenX, pointerState.screenY);
+
+            window.addEventListener('mousemove', (event) => {
+                broadcastPointer(event.clientX, event.clientY);
+            });
+
+            window.addEventListener('resize', () => {
+                renderCardFromScreen(pointerState.screenX, pointerState.screenY);
+            });
+
+            window.addEventListener('focus', () => {
+                channel.postMessage({
+                    type: 'window-focus',
+                    source: windowId,
+                    timestamp: Date.now(),
+                });
+            });
+        });
+
+        channel.onmessage = (event) => {
+            const { type, screenX, screenY, source } = event.data || {};
+            if (source === windowId) return; // Ignore messages from the same window
+
+            if (type === 'pointer-move' && typeof screenX === 'number' && typeof screenY === 'number') {
+                renderCardFromScreen(screenX, screenY);
+            }
+        };
+
+    </script>
+</head>
+
+<body>
+    <div class="scene">
+        <div class="hint">
+            Move your mouse in this window or another open window with the same page. The card follows the shared pointer position.
+        </div>
+
+        <div id="card" class="card">
+            <span class="card__badge">ID card</span>
+            <h2>Jian Hao</h2>
+            <p>
+                This card tracks mouse position and mirrors movement across browser windows by sharing screen coordinates.
+            </p>
+        </div>
+    </div>
+</body>
+
+</html>
